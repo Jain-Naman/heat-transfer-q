@@ -1,0 +1,8 @@
+*.pdf
+*.zip
+
+.venv/
+__pycache__/
+.env
+
+.python-version
