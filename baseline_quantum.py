@@ -7,7 +7,7 @@ from scipy.sparse.linalg import svds
 
 import pennylane as qp
 
-BETA = 0.0
+BETA = 0.2
 N_THETA = 8
 N_PHI = 16
 R = 3.0                      # major radius (units of r0)
@@ -52,7 +52,7 @@ print(psi0_state.shape)
 n_sys = int(np.log2(len(psi0_state)))
 
 alpha = float(np.max(np.abs(S).sum(axis=1)))
-s_tilde = s*alpha 
+s_tilde = s * alpha
 
 S_tilde = (S / alpha).toarray()
 
@@ -76,22 +76,35 @@ all_wires = ancilla_wires + sys_wires
 
 device = qp.device("default.qubit", wires=all_wires)
 
+@qp.set_shots(shots=100000)
 @qp.qnode(device)
-def qsvt_heat_kernel(init_state):
+def qsvt_heat_kernel(init_state, heat_mass_state):
     qp.StatePrep(init_state, sys_wires)
 
     block_encoding = qp.BlockEncode(S_tilde, wires=all_wires)
     projectors = [qp.PCPhase(phi, dim=2**n_sys, wires=all_wires) for phi in angles]
 
     qp.QSVT(block_encoding, projectors)
-    return qp.state()
 
-full_state = qsvt_heat_kernel(psi0/norm_psi0)
+    qp.adjoint(qp.StatePrep)(heat_mass_state, sys_wires)
 
-# Post-select on ancilla wires being |0...0> (first 'dim' entries) and undo 0.999 scaling
-qsvt_result = np.real(full_state[:2**n_sys]) * norm_psi0 / 0.999
-exact_result = sp.sparse.linalg.expm_multiply(-s * S, psi0)
+    return qp.probs(wires=all_wires), qp.probs(wires=ancilla_wires)
 
-print("QSVT approximation:", np.round(qsvt_result, 5))
-print("Exact exp(-sS) v:  ", np.round(exact_result, 5))
-print("Max absolute error:", np.round(np.sum((qsvt_result[:2**n_sys] - exact_result)**2), 5))
+# full_state = qsvt_heat_kernel(psi0/norm_psi0)
+
+# # Post-select on ancilla wires being |0...0> (first 'dim' entries) and undo 0.999 scaling
+# qsvt_result = np.real(full_state[:2**n_sys]) * norm_psi0 / 0.999
+# exact_result = sp.sparse.linalg.expm_multiply(-s * S, psi0)
+
+# print("QSVT approximation:", np.round(qsvt_result, 5))
+# print("Exact exp(-sS) v:  ", np.round(exact_result, 5))
+# print("Max absolute error:", np.round(np.sum((qsvt_result[:2**n_sys] - exact_result)**2), 5))
+
+probs_all, probs_anc = qsvt_heat_kernel(psi0/norm_psi0, vI/norm_vI)
+aI = np.sqrt(probs_all[0])
+
+f_s = norm_psi0*norm_vI*aI/np.sum(vI*psi0)
+print(f_s)
+
+r_s = probs_anc[0]
+print(r_s)
