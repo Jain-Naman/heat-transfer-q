@@ -7,9 +7,9 @@ from scipy.sparse.linalg import svds
 
 import pennylane as qp
 
-BETA = 0.2
-N_THETA = 8
-N_PHI = 16
+BETA = 0.0
+N_THETA = 16
+N_PHI = 32
 R = 3.0                      # major radius (units of r0)
 X_SRC = np.array([R + 1.0, 0.0, 0.0])   # source point
 radius = 1.0
@@ -76,7 +76,7 @@ all_wires = ancilla_wires + sys_wires
 
 device = qp.device("default.qubit", wires=all_wires)
 
-@qp.set_shots(shots=100000)
+@qp.set_shots(shots=None)
 @qp.qnode(device)
 def qsvt_heat_kernel(init_state, heat_mass_state):
     qp.StatePrep(init_state, sys_wires)
@@ -103,7 +103,12 @@ def qsvt_heat_kernel(init_state, heat_mass_state):
 probs_all, probs_anc = qsvt_heat_kernel(psi0/norm_psi0, vI/norm_vI)
 aI = np.sqrt(probs_all[0])
 
-f_s = norm_psi0*norm_vI*aI/np.sum(vI*psi0)
+print("beta: ", BETA)
+print("n_theta: ", N_THETA)
+print("n_phi: ", N_PHI)
+print("s: ", s)
+
+f_s = norm_psi0*norm_vI*aI/np.sum(v*psi0)
 print(f_s)
 
 r_s = probs_anc[0]

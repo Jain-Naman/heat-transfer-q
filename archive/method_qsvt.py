@@ -135,7 +135,7 @@ def real_part_qsvt(angles):
 
 device = qp.device("default.qubit", wires=all_wires)
 
-@qp.set_shots(shots=None)
+@qp.set_shots(shots=10000)
 @qp.qnode(device)
 def qsvt_heat_kernel(init_state, area_vector):
     qp.StatePrep(init_state, sys_wires)
@@ -174,6 +174,7 @@ nr_ref = np.linalg.norm(psi_ref) / norm_psi0
 print("beta: ", BETA)
 print("n_theta: ", N_THETA)
 print("n_phi: ", N_PHI)
+print("n_vertices: ", N_THETA*N_PHI)
 print("s: ", s, "  s_tilde: ", s_tilde)
 print(f"QSVT degrees: even {deg_even}, odd {deg_odd}   (max angle-reproduction error {angle_err:.1e})")
 print(f"Success probability of the block: {probs_flags[0]:.4f}")
