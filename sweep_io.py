@@ -1,9 +1,14 @@
 # ===============================================================================================
 # sweep_io.py -- command-line parsing and CSV recording shared by the run_*.py sweep scripts.
+
+# Every method writes its own CSV (results/<method>_runs.csv), and every row starts with the same
+# KEY_COLUMNS, so tables and figures can join the methods on (beta, n_theta, n_phi, s).
 # ===============================================================================================
 
 import csv
 import os
+
+KEY_COLUMNS = ["method", "beta", "n_theta", "n_phi", "n_vertices", "s"]
 
 
 def parse_mesh(text):
@@ -19,6 +24,8 @@ def parse_shots(text):
 
 def append_row(path, row):
     """Append one dict as a CSV row; write the header if the file is new, refuse a column mismatch."""
+    if list(row)[:len(KEY_COLUMNS)] != KEY_COLUMNS:
+        raise ValueError(f"row must start with {KEY_COLUMNS}, got {list(row)[:len(KEY_COLUMNS)]}")
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     new_file = not os.path.exists(path)
     if not new_file:
