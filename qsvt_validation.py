@@ -6,26 +6,17 @@
 #     angle_reproduction_error do the angles reproduce the Chebyshev polynomials?
 #     polynomial_error         max |(kappa/2)(P_even + P_odd) - (kappa/2) f| on [-1, 1], undoing kappa/2
 #     block_encoding_error     is U_Y unitary, and is its top-left block Y?
-#     classical_reference      the supplied candidate/shell_reference.evolve + quantities
 
-# run_qsvt.py records only the classical reference. Call the other checks directly when needed.
+# The classical reference is in reference.py. Call these checks directly when needed.
 
 # =======================================================================================================
 
-
-import os
-import sys
 
 import numpy as np
 from numpy.polynomial import Chebyshev
 import pennylane as qp
 
 from qsvt_heat import target_parts, GRID
-
-# The supplied package uses bare sibling imports (from shell_mesh import ...), so shell_reference
-# can only be imported with candidate/ on the path. We import it; we never modify it.
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "candidate"))
-from shell_reference import evolve, quantities  # noqa: E402
 
 
 def qsvt_scalar_response(angles, y):
@@ -57,14 +48,3 @@ def block_encoding_error(U_Y, S_tilde):
     unitarity = np.abs(U_Y.conj().T @ U_Y - np.eye(2 * n)).max()
     block = np.abs(U_Y[:n, :n] - Y).max()
     return float(unitarity), float(block)
-
-
-def classical_reference(problem, s):
-    """(heat_fraction, norm_retention) from the supplied classical reference (expm_multiply).
-
-    Note: quantities() computes the heat fraction with the total heat at time s, while the QSVT
-    estimate uses the total heat at s = 0. Agreement also confirms that total heat is conserved.
-    """
-    psi = evolve(problem.S, problem.psi0, s)
-    hf, nr = quantities(problem.X, problem.m, problem.psi0, psi)
-    return float(hf), float(nr)

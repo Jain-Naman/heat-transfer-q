@@ -2,7 +2,9 @@
 # qsvt_heat.py -- core routines: QSVT estimate of the heat fraction and the norm retention.
 
 # Pipeline (one call to `run_qsvt` does all of it):
-#     build_problem        mesh, operator S, initial state, observable vector v_I
+#     build_problem        (problem.py) mesh, operator S, initial state, observable vector v_I
+#     encode_operator      alpha and U_Y; depends only on (beta, mesh), so sweeps compute it once
+#                          and pass it to run_qsvt for every s, eps and shots
 #     rescale_operator     S_tilde = S / alpha, spectrum in [0, 1]
 #     plan_polynomials     smooth target f(y) = exp(-s_tilde (y+1)/2) on Y = 2 S_tilde - I,
 #                          split into even + odd parts, Chebyshev fits, QSVT angles
@@ -10,7 +12,7 @@
 #     build_circuit        LCU over parity (qubit "par") and the real-part trick (qubit "re")
 #     run_qsvt             runs the circuit and converts the probabilities to the two quantities
 
-# Validation (angle checks, classical reference) is in qsvt_validation.py.
+# Validation (angle checks) is in qsvt_validation.py; the classical reference is in reference.py.
 # Parameter sweeps and recording results are in run_qsvt.py.
 # ===============================================================================================
 
@@ -26,77 +28,28 @@ import pennylane as qp
 # Chebyshev coefficients directly, which stay O(1).
 from pennylane.templates.subroutines.qsvt import _qsp_optimization_scipy
 
-from candidate.shell_mesh import build_mesh
-from candidate.shell_operator import build_operators, initial_state
+from problem import build_problem, prepare_states
 
-R = 3.0                                    # major radius (units of r0)
-X_SRC = np.array([R + 1.0, 0.0, 0.0])      # source point
-RADIUS = 1.0                               # "within distance 1 of the source"
 KAPPA_MARGIN = 0.95                        # |QSVT polynomial| <= 0.95 on [-1, 1]
 GRID = np.linspace(-1, 1, 2001)            # grid for checking polynomial fits
 
 
 # ------------------------------------------------------------------------------------------------
-# Problem set-up
+# Operator rescaling
 # ------------------------------------------------------------------------------------------------
-@dataclass
-class Problem:
-    beta: float
-    n_theta: int
-    n_phi: int
-    X: np.ndarray          # (N, 3) vertex positions
-    m: np.ndarray          # (N,) lumped areas
-    S: object              # (N, N) sparse symmetric operator
-    psi0: np.ndarray       # (N,) initial state, unnormalised
-    v: np.ndarray          # sqrt(m): <v, psi> = total heat
-    vI: np.ndarray         # v restricted to the vertices within RADIUS of the source
-
-    @property
-    def n_vertices(self):
-        return len(self.m)
-
-    @property
-    def n_sys(self):
-        n = int(np.log2(self.n_vertices))
-        if 2**n != self.n_vertices:
-            raise ValueError(f"N = {self.n_vertices} is not a power of two (needs padding)")
-        return n
-
-
-def build_problem(beta, n_theta, n_phi):
-    """Mesh, operator, initial state and observable vectors from the supplied candidate package."""
-    X, triangles = build_mesh(beta, n_theta, n_phi)
-    W, m, S = build_operators(X, triangles)
-    u0, psi0 = initial_state(X, m)
-    near = np.linalg.norm(X - X_SRC, axis=1) <= RADIUS
-    v = np.sqrt(m)
-    vI = np.where(near, v, 0.0)
-    return Problem(beta, n_theta, n_phi, X, m, S, psi0, v, vI)
-
-
-# CLASSICAL-COST: O(N) per vector (norms, total heat) + O(N) gates per generic StatePrep.
-#    Loading an arbitrary N-vector into amplitudes needs O(N) gates, and the normalisations
-#    ||psi0||, ||vI||, <v, psi0> are O(N) classical sums. That is already as much work as one
-#    classical sparse mat-vec.
-#    Real implementation: prepare psi0 (a Gaussian times sqrt(m)) and vI (an indicator times sqrt(m))
-#    with a structured polylog(N) state preparation from closed-form expressions (e.g. Grover-Rudolph
-#    on integrable profiles), and compute the norms analytically or by quadrature.
-def prepare_states(problem):
-    """Normalised amplitude vectors and the classical normalisation constants needed to undo them."""
-    norm_psi0 = np.linalg.norm(problem.psi0)
-    norm_vI = np.linalg.norm(problem.vI)
-    total_heat = float(problem.v @ problem.psi0)      # conserved in time, so the s = 0 value is valid
-    return problem.psi0 / norm_psi0, problem.vI / norm_vI, norm_psi0, norm_vI, total_heat
-
-
 # CLASSICAL-COST: alpha O(nnz) = O(N); dense S_tilde O(N^2) memory.
 #    The exact max row sum reads every non-zero of S. The dense matrix is only there because the
 #    simulator needs it.
 #    Real implementation: an a-priori bound for alpha (max vertex degree x max |cot weight| / min
 #    mass, from mesh geometry) and sparse-access oracles that compute S_ij on the fly in polylog(N).
+def operator_alpha(S):
+    """alpha = max absolute row sum >= ||S||."""
+    return float(np.max(np.abs(S).sum(axis=1)))
+
+
 def rescale_operator(S):
     """alpha >= ||S|| (row-sum bound) and S_tilde = S / alpha with spectrum in [0, 1]."""
-    alpha = float(np.max(np.abs(S).sum(axis=1)))
+    alpha = operator_alpha(S)
     return alpha, (S / alpha).toarray()
 
 
@@ -153,11 +106,17 @@ def qsvt_angles(coeffs, deg):
     return qp.transform_angles(phis_qsp, "QSP", "QSVT")
 
 
+def kappa_for(s_tilde):
+    """Scale factor so that both parity parts satisfy |kappa f_part| <= KAPPA_MARGIN on [-1, 1]."""
+    _, f_even, f_odd = target_parts(s_tilde)
+    return KAPPA_MARGIN / max(np.abs(f_even(GRID)).max(), np.abs(f_odd(GRID)).max())
+
+
 def plan_polynomials(alpha, s, eps_poly):
     """Choose kappa, degrees and angles so that (kappa/2)(P_even + P_odd) = (kappa/2) f to within eps."""
     s_tilde = alpha * s
     _, f_even, f_odd = target_parts(s_tilde)
-    kappa = KAPPA_MARGIN / max(np.abs(f_even(GRID)).max(), np.abs(f_odd(GRID)).max())
+    kappa = kappa_for(s_tilde)
     # The error in f is at most the sum of the two parts' errors, so each part gets eps/2.
     deg_even, cheb_even = chebyshev_fit(lambda y: kappa * f_even(y), 0, kappa * eps_poly / 2)
     deg_odd, cheb_odd = chebyshev_fit(lambda y: kappa * f_odd(y), 1, kappa * eps_poly / 2)
@@ -184,6 +143,12 @@ def block_encoding_unitary(S_tilde):
     lam = np.clip(lam, -1.0, 1.0)
     comp = (V * np.sqrt(1.0 - lam**2)) @ V.T          # sqrt(I - Y^2)
     return np.block([[Y, comp], [comp, -Y]])
+
+
+def encode_operator(problem):
+    """(alpha, U_Y) for this problem. Depends only on S, so compute it once per (beta, mesh)."""
+    alpha, S_tilde = rescale_operator(problem.S)
+    return alpha, block_encoding_unitary(S_tilde)
 
 
 # Real part: QSVT with real angles gives the block P(Y) + i Q(Y). For a real block
@@ -246,18 +211,22 @@ def estimate_quantities(probs_all, probs_flags, plan, norm_psi0, norm_vI, total_
     return float(heat_fraction), float(norm_retention)
 
 
-def run_qsvt(beta, n_theta, n_phi, s, eps_poly=1e-6, shots=None, problem=None):
-    """Full QSVT estimate for one parameter set. Returns (results dict, problem, plan, U_Y)."""
+def run_qsvt(beta, n_theta, n_phi, s, eps_poly=1e-6, shots=None, problem=None, encoding=None):
+    """Full QSVT estimate for one parameter set. Returns (results dict, problem, plan, U_Y).
+
+    `problem` and `encoding` = encode_operator(problem) may be passed in to reuse them across runs;
+    they must belong to the same (beta, n_theta, n_phi).
+    """
     problem = problem or build_problem(beta, n_theta, n_phi)
     init_state, area_vec, norm_psi0, norm_vI, total_heat = prepare_states(problem)
-    alpha, S_tilde = rescale_operator(problem.S)
+    alpha, U_Y = encoding or encode_operator(problem)
     plan = plan_polynomials(alpha, s, eps_poly)
-    U_Y = block_encoding_unitary(S_tilde)
     circuit = build_circuit(U_Y, plan, problem.n_sys, shots=shots)
     probs_all, probs_flags = circuit(init_state, area_vec)
     hf, nr = estimate_quantities(probs_all, probs_flags, plan, norm_psi0, norm_vI, total_heat)
     results = dict(
-        beta=beta, n_theta=n_theta, n_phi=n_phi, s=s, eps_poly=eps_poly, shots=shots,
+        method="qsvt", beta=beta, n_theta=n_theta, n_phi=n_phi, n_vertices=problem.n_vertices, s=s,
+        eps_poly=eps_poly, shots=shots,
         deg_even=plan.deg_even, deg_odd=plan.deg_odd,
         success_prob=float(probs_flags[0]),
         heat_fraction=hf, norm_retention=nr,
