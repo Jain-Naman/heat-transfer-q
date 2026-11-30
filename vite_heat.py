@@ -22,19 +22,20 @@
 #     exp(-sS) psi0 (the Berry-phase term of McLachlan then vanishes, so A is the metric tensor).
 
 # Pipeline (one call to `run_vite` does all of it):
-#     build_problem, prepare_states     shared with qsvt_heat.py
+#     build_problem, prepare_states     shared, from problem.py
 #     ansatz_gates                      the list of (pauli word, wires), one per parameter
 #     build_qnodes                      energy, metric tensor, gradient, overlap
 #     mclachlan_rhs / rk4_step          the parameter dynamics
-#     run_vite                          integrates to s and converts to the two quantities
-# Classical reference: qsvt_validation.classical_reference.  Sweeps: run_vite.py.
+#     run_vite                          integrates ONE trajectory and reads out the two quantities
+#                                       at every requested s (so F(s), R(s) cost a single run)
+# Classical reference: reference.classical_reference.  Sweeps: run_vite.py.
 # ===============================================================================================
 
 import numpy as onp
 import pennylane as qp
 from pennylane import numpy as pnp
 
-from qsvt_heat import build_problem, prepare_states
+from problem import build_problem, prepare_states
 
 
 # ------------------------------------------------------------------------------------------------
@@ -139,25 +140,39 @@ def rk4_step(params, lnorm, dt, energy, metric, grad, rcond):
     return params, lnorm
 
 
-def run_vite(beta, n_theta, n_phi, s, n_layers=1, steps=100, shots=None, rcond=1e-8, problem=None):
-    """Full vITE estimate for one parameter set. Returns (results dict, problem, final params, gates)."""
+def run_vite(beta, n_theta, n_phi, s_out, n_layers=1, dt=0.01, shots=None, rcond=1e-8, problem=None):
+    """vITE estimate along ONE trajectory, read out at every time in s_out.
+
+    The state is integrated from 0 with a fixed RK4 step dt, and the two quantities are measured
+    whenever the trajectory reaches a time in s_out. Every time in s_out must be a whole number of
+    steps. Returns (list of results dicts, one per time in s_out; problem; final params; gates).
+    """
     problem = problem or build_problem(beta, n_theta, n_phi)
+    s_out = sorted(s_out)
+    targets = [round(s / dt) for s in s_out]
+    for s, k in zip(s_out, targets):
+        if abs(k * dt - s) > 1e-9 * max(1.0, s):
+            raise ValueError(f"s = {s} is not a whole number of steps dt = {dt}")
+
     init_state, area_vec, norm_psi0, norm_vI, total_heat = prepare_states(problem)
     gates = ansatz_gates(problem.n_sys, n_layers)
     energy, metric, grad, overlap = build_qnodes(problem, init_state, area_vec, gates, shots)
 
     params = onp.zeros(len(gates))          # theta = 0  <=>  phi = psi0_hat exactly
     lnorm = 0.0
-    dt = s / steps
-    for _ in range(steps):
-        params, lnorm = rk4_step(params, lnorm, dt, energy, metric, grad, rcond)
-
-    probs = overlap(pnp.array(params, requires_grad=False))
-    ov = float(probs[0] - probs[1])
-    norm_retention = float(onp.exp(lnorm))
-    heat_fraction = norm_vI * norm_psi0 * norm_retention * ov / total_heat
-    results = dict(
-        beta=beta, n_theta=n_theta, n_phi=n_phi, s=s, n_layers=n_layers, n_params=len(gates),
-        steps=steps, shots=shots, heat_fraction=heat_fraction, norm_retention=norm_retention,
-    )
-    return results, problem, params, gates
+    step = 0
+    rows = []
+    for s, k in zip(s_out, targets):
+        while step < k:
+            params, lnorm = rk4_step(params, lnorm, dt, energy, metric, grad, rcond)
+            step += 1
+        probs = overlap(pnp.array(params, requires_grad=False))
+        ov = float(probs[0] - probs[1])
+        norm_retention = float(onp.exp(lnorm))
+        heat_fraction = norm_vI * norm_psi0 * norm_retention * ov / total_heat
+        rows.append(dict(
+            method="vite", beta=beta, n_theta=n_theta, n_phi=n_phi, n_vertices=problem.n_vertices, s=s,
+            n_layers=n_layers, n_params=len(gates), dt=dt, shots=shots,
+            heat_fraction=heat_fraction, norm_retention=norm_retention,
+        ))
+    return rows, problem, params, gates
