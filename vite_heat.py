@@ -1,5 +1,5 @@
 # ===============================================================================================
-# vite_heat.py -- variational imaginary-time evolution (McLachlan VarQITE) estimate of the heat
+# vite_heat.py -- variational imaginary-time evolution (McLachlan VITE) estimate of the heat
 # fraction and the norm retention. This is the variational algorithm class, compared against QSVT.
 
 # Idea

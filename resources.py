@@ -124,12 +124,16 @@ def qsvt_resources(row, eps):
     p_F = (kappa / 2 * F * total_heat / (norm_vI * norm_psi0)) ** 2
     queries = row["deg_even"] + row["deg_odd"]
     shots = max(_shots(F, p_F, eps), _shots(R, p_R, eps))
+    # Relative target std(x) <= eps * x: put eps -> eps x in _shots, the x^2 cancels and
+    # n = (1 - p) / (4 p eps^2), i.e. the 1/p post-selection penalty. (For an ABSOLUTE target the
+    # x^2 / p factor is ~ 4 / kappa^2 for R, so the shot count barely depends on s.)
+    shots_rel = max(_shots(1.0, p_F, eps), _shots(1.0, p_R, eps))
     ae = max(_ae_calls(F, p_F, eps), _ae_calls(R, p_R, eps))
     return dict(
         alpha=alpha, s_tilde=alpha * row["s"], kappa=kappa,
         n_qubits=problem.n_sys + 3,                        # system + anc + par + re
         queries_per_shot=queries, p_F=p_F, p_R=p_R,
-        shots=shots, total_queries=shots * queries,
+        shots=shots, shots_rel=shots_rel, total_queries=shots * queries,
         ae_calls=ae, ae_total_queries=ae * queries,
     )
 
