@@ -4,6 +4,15 @@
 **AI Tool Logged:** Claude Code (Opus 5.5)  
 **Scope:** Five key exchanges from my workflow illustrating how I used AI for debugging, algorithm design, and analysis, alongside instances where I pushed back, corrected course, or verified its output.
 
+## Summary of Selected Exchanges
+
+1. **Protecting the Reference Package (`[DISAGREE]`):** I caught a destructive side effect in a routine command the AI suggested.
+2. **Debugging & Re-Architecting QSVT:** I worked with the AI to isolate four bugs in my initial QSVT implementation and pivot to a shifted, parity-split Chebyshev formulation.
+3. **Rejecting Shortcuts & Over-Engineering (`[DISAGREE]`):** I pushed back on an $O(N^3)$ eigendecomposition block encoding, decorator abstractions, and bloated CSV logging.
+4. **Validating VITE & Expressivity Limits :** I fixed my variational ITE skeleton and verified that its $\sim 10^{-1}$ error comes from ansatz expressivity rather than implementation bugs.
+5. **Debating the $1/p_{\mathrm{flag}}$ Shot-Noise Penalty (`[DISAGREE]`):** I worked through a scientific disagreement with the AI over how post-selection decay affects shot counts under absolute versus relative accuracy targets.
+---
+
 ## 1. Protecting `candidate/` and Catching a Destructive Command
 
 * **Date :** 2026-11-28 
